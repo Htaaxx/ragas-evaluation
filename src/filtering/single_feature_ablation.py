@@ -20,15 +20,17 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, Sequence
+from typing import Dict, Sequence, Tuple
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
     f1_score,
     precision_score,
     recall_score,
+    roc_auc_score,
     roc_curve,
 )
 
@@ -104,3 +106,44 @@ def _point_metrics(
         "f1": float(f1_score(y_true, y_pred, zero_division=0)),
         "fpr": float(fp / negatives) if negatives > 0 else 0.0,
     }
+
+
+@dataclass
+class ArmResult:
+    """Test-set metrics for one comparison arm within one run."""
+
+    run: int
+    arm: str
+    threshold: float
+    roc_auc: float
+    accuracy: float
+    precision: float
+    recall: float
+    f1: float
+    fpr: float
+
+
+def evaluate_single_feature(
+    feature: str,
+    train_scores: pd.Series,
+    y_train: pd.Series,
+    test_scores: pd.Series,
+    y_test: pd.Series,
+    run: int,
+) -> Tuple[ArmResult, ThresholdChoice]:
+    """Threshold one feature on train, then score that threshold on test."""
+    train_median = float(train_scores.median())
+    train_filled = train_scores.fillna(train_median)
+    test_filled = test_scores.fillna(train_median)
+
+    choice = select_threshold_youden(train_filled, y_train)
+    y_pred = (test_filled >= choice.threshold).astype(int)
+
+    result = ArmResult(
+        run=run,
+        arm=f"{feature}_only",
+        threshold=choice.threshold,
+        roc_auc=float(roc_auc_score(y_test, test_filled)),
+        **_point_metrics(y_test, y_pred),
+    )
+    return result, choice
