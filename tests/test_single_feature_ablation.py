@@ -29,9 +29,36 @@ def test_select_threshold_youden_perfect_separation() -> None:
     assert choice.youden_j == pytest.approx(1.0)
 
 
+def test_select_threshold_youden_rejects_sign_flip_for_worse_than_chance() -> None:
+    import math
+
+    scores = [0.9, 0.8, 0.2, 0.1]
+    labels = [0, 0, 1, 1]
+
+    choice = select_threshold_youden(scores, labels)
+
+    assert math.isfinite(choice.threshold)
+    assert choice.threshold == pytest.approx(0.1)
+    assert choice.tpr == pytest.approx(1.0)
+    assert choice.fpr == pytest.approx(1.0)
+    assert choice.youden_j == pytest.approx(0.0)
+
+
 def test_select_threshold_youden_needs_both_classes() -> None:
     with pytest.raises(ValueError, match="both classes"):
         select_threshold_youden([0.1, 0.5, 0.9], [1, 1, 1])
+
+
+def test_select_threshold_youden_rejects_empty_labels() -> None:
+    with pytest.raises(ValueError, match="empty label array"):
+        select_threshold_youden([], [])
+
+
+def test_resolve_feature_paths_rejects_n_runs_below_one() -> None:
+    from src.filtering.single_feature_ablation import resolve_feature_paths
+
+    with pytest.raises(ValueError, match=r"n_runs must be at least 1, got 0"):
+        resolve_feature_paths("/fake/path", n_runs=0)
 
 
 def test_point_metrics_mixed_confusion_matrix() -> None:
@@ -95,8 +122,28 @@ def test_evaluate_single_feature_imputes_with_train_median() -> None:
         run=2,
     )
 
-    # Train median is 0.5, below the 0.8 threshold, so the NaN row is rejected
-    # and matches its label of 0.
+    # Distinguishes train median from test median, but not removal of imputation.
+    assert result.accuracy == pytest.approx(1.0)
+
+
+def test_evaluate_single_feature_imputation_affects_accept_decision() -> None:
+    train_scores = pd.Series([0.2, 0.8, 0.85, 0.9, 0.95])
+    y_train = pd.Series([0, 1, 1, 1, 1])
+    test_scores = pd.Series([np.nan, 0.1])
+    y_test = pd.Series([1, 0])
+
+    result, choice = evaluate_single_feature(
+        feature="faithfulness",
+        train_scores=train_scores,
+        y_train=y_train,
+        test_scores=test_scores,
+        y_test=y_test,
+        run=3,
+    )
+
+    # Train median is 0.85, above threshold 0.8, so imputed NaN is accepted.
+    assert choice.threshold == pytest.approx(0.8)
+    assert result.recall == pytest.approx(1.0)
     assert result.accuracy == pytest.approx(1.0)
 
 
@@ -179,7 +226,7 @@ def test_ablation_summary_contains_all_four_arms(tmp_path: Path) -> None:
         assert f"{metric}_std" in result.summary_df.columns
 
 
-def test_ablation_classifier_beats_weakest_feature(tmp_path: Path) -> None:
+def test_ablation_classifier_beats_weak_informative_feature(tmp_path: Path) -> None:
     from src.filtering.single_feature_ablation import run_single_feature_ablation
 
     path = tmp_path / "features_1.csv"
@@ -188,7 +235,7 @@ def test_ablation_classifier_beats_weakest_feature(tmp_path: Path) -> None:
     result = run_single_feature_ablation([path])
     by_arm = result.per_run_df.set_index("arm")["f1"]
 
-    assert by_arm["ragas_3feature_classifier"] > by_arm["context_relevancy_only"]
+    assert by_arm["ragas_3feature_classifier"] > by_arm["answer_relevancy_only"]
 
 
 def test_ablation_rejects_missing_columns(tmp_path: Path) -> None:

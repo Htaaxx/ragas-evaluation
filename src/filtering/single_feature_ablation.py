@@ -76,6 +76,9 @@ def select_threshold_youden(
     scores_arr = np.asarray(scores, dtype=float)
     labels_arr = np.asarray(labels, dtype=int)
 
+    if len(labels_arr) == 0:
+        raise ValueError("Cannot select threshold on an empty label array.")
+
     if labels_arr.min() == labels_arr.max():
         raise ValueError(
             "Threshold selection needs both classes present; "
@@ -86,7 +89,9 @@ def select_threshold_youden(
         labels_arr, scores_arr
     )
     youden_j = true_positive_rate - false_positive_rate
-    best = int(np.argmax(youden_j))
+    # sklearn >= 1.3 prepends an inf sentinel with TPR=FPR=0; exclude it
+    youden_j_masked = np.where(np.isfinite(thresholds), youden_j, -np.inf)
+    best = int(np.argmax(youden_j_masked))
 
     return ThresholdChoice(
         threshold=float(thresholds[best]),
@@ -292,6 +297,8 @@ def resolve_feature_paths(
     filename_template: str = "merged_ragas_features_{run}.csv",
 ) -> List[Path]:
     """Build the per-run feature file paths, failing loudly on a missing run."""
+    if n_runs < 1:
+        raise ValueError(f"n_runs must be at least 1, got {n_runs}.")
     directory = _ensure_path(features_dir)
     paths: List[Path] = []
 
