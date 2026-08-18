@@ -19,11 +19,13 @@ Label convention:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from typing import Dict, Sequence, Tuple
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
@@ -33,6 +35,9 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
+from sklearn.model_selection import train_test_split
+
+from ..helper import _ensure_path, get_default_models
 
 logger = logging.getLogger(__name__)
 
@@ -147,3 +152,135 @@ def evaluate_single_feature(
         **_point_metrics(y_test, y_pred),
     )
     return result, choice
+
+
+def evaluate_multi_feature_classifier(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    run: int,
+    model_name: str = "gradient_boosting",
+    threshold: float = 0.5,
+    random_state: int = 42,
+) -> ArmResult:
+    """Fit the shared sklearn pipeline on all features and score it on test.
+
+    The pipeline definition comes from ``get_default_models`` so this arm is
+    identical to the one trained in notebook 3.2, including its median
+    imputer.
+    """
+    models = get_default_models(random_state=random_state)
+    if model_name not in models:
+        raise ValueError(
+            f"Unknown model `{model_name}`. Available: {sorted(models)}"
+        )
+
+    model = clone(models[model_name])
+    model.fit(X_train, y_train)
+    probabilities = model.predict_proba(X_test)[:, 1]
+    y_pred = (probabilities >= threshold).astype(int)
+
+    return ArmResult(
+        run=run,
+        arm=CLASSIFIER_ARM,
+        threshold=float(threshold),
+        roc_auc=float(roc_auc_score(y_test, probabilities)),
+        **_point_metrics(y_test, y_pred),
+    )
+
+
+def summarize_arms(per_run_df: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate per-run metrics into mean/std per arm, preserving arm order."""
+    arm_order = list(dict.fromkeys(per_run_df["arm"]))
+    grouped = per_run_df.groupby("arm")[METRIC_COLS].agg(["mean", "std"])
+    grouped.columns = [f"{metric}_{stat}" for metric, stat in grouped.columns]
+
+    summary = grouped.reindex(arm_order).reset_index()
+    run_counts = per_run_df.groupby("arm").size().reindex(arm_order)
+    summary.insert(1, "n_runs", run_counts.to_numpy())
+    return summary
+
+
+@dataclass
+class AblationResult:
+    """Per-run metrics, aggregated summary, and the thresholds behind them."""
+
+    per_run_df: pd.DataFrame
+    summary_df: pd.DataFrame
+    thresholds: List[Dict[str, Any]]
+
+
+def run_single_feature_ablation(
+    feature_paths: Sequence[Union[str, Path]],
+    feature_cols: Optional[Sequence[str]] = None,
+    label_col: str = "label",
+    test_size: float = 0.2,
+    seed: int = 42,
+    model_name: str = "gradient_boosting",
+    classifier_threshold: float = 0.5,
+) -> AblationResult:
+    """Compare each single RAGAS feature against the multi-feature classifier.
+
+    One run per feature file. Every arm within a run is evaluated on the same
+    test split, so differences cannot come from the data partition.
+    """
+    cols = list(feature_cols or DEFAULT_FEATURE_COLS)
+    arm_results: List[ArmResult] = []
+    thresholds: List[Dict[str, Any]] = []
+
+    for index, path in enumerate(feature_paths):
+        run = index + 1
+        feature_path = _ensure_path(path)
+        df = pd.read_csv(feature_path)
+
+        missing = [c for c in cols + [label_col] if c not in df.columns]
+        if missing:
+            raise ValueError(f"{feature_path} is missing columns: {missing}")
+
+        X_train, X_test, y_train, y_test = train_test_split(
+            df[cols],
+            df[label_col].astype(int),
+            test_size=test_size,
+            random_state=seed,
+        )
+
+        for col in cols:
+            result, choice = evaluate_single_feature(
+                feature=col,
+                train_scores=X_train[col],
+                y_train=y_train,
+                test_scores=X_test[col],
+                y_test=y_test,
+                run=run,
+            )
+            arm_results.append(result)
+            thresholds.append({"run": run, "feature": col, **asdict(choice)})
+
+        arm_results.append(
+            evaluate_multi_feature_classifier(
+                X_train=X_train,
+                y_train=y_train,
+                X_test=X_test,
+                y_test=y_test,
+                run=run,
+                model_name=model_name,
+                threshold=classifier_threshold,
+                random_state=seed,
+            )
+        )
+
+        logger.info(
+            "Run %d complete: train=%d, test=%d, arms=%d",
+            run,
+            len(X_train),
+            len(X_test),
+            len(cols) + 1,
+        )
+
+    per_run_df = pd.DataFrame([asdict(r) for r in arm_results])
+    return AblationResult(
+        per_run_df=per_run_df,
+        summary_df=summarize_arms(per_run_df),
+        thresholds=thresholds,
+    )

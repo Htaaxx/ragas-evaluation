@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -96,3 +98,105 @@ def test_evaluate_single_feature_imputes_with_train_median() -> None:
     # Train median is 0.5, below the 0.8 threshold, so the NaN row is rejected
     # and matches its label of 0.
     assert result.accuracy == pytest.approx(1.0)
+
+
+def _write_feature_file(path: Path, n_rows: int = 200, seed: int = 0) -> None:
+    """Write a synthetic RAGAS feature table with the production schema."""
+    rng = np.random.default_rng(seed)
+    half = n_rows // 2
+    labels = np.array([1] * half + [0] * half)
+    faithfulness = np.where(
+        labels == 1,
+        rng.uniform(0.6, 1.0, n_rows),
+        rng.uniform(0.0, 0.5, n_rows),
+    )
+    answer_relevancy = np.where(
+        labels == 1,
+        rng.uniform(0.4, 1.0, n_rows),
+        rng.uniform(0.2, 0.8, n_rows),
+    )
+    pd.DataFrame(
+        {
+            "id": [f"q_{i}" for i in range(n_rows)],
+            "faithfulness": faithfulness,
+            "answer_relevancy": answer_relevancy,
+            "context_relevancy": rng.uniform(0.0, 1.0, n_rows),
+            "label": labels,
+            "dataset": "synthetic",
+        }
+    ).to_csv(path, index=False)
+
+
+def test_ablation_threshold_comes_from_train_split_only(tmp_path: Path) -> None:
+    from sklearn.model_selection import train_test_split
+
+    from src.filtering.single_feature_ablation import (
+        DEFAULT_FEATURE_COLS,
+        run_single_feature_ablation,
+    )
+
+    path = tmp_path / "features_1.csv"
+    _write_feature_file(path)
+    df = pd.read_csv(path)
+    X_train, _X_test, y_train, _y_test = train_test_split(
+        df[DEFAULT_FEATURE_COLS],
+        df["label"].astype(int),
+        test_size=0.2,
+        random_state=42,
+    )
+    expected = select_threshold_youden(X_train["faithfulness"], y_train)
+
+    result = run_single_feature_ablation([path])
+
+    record = next(
+        r for r in result.thresholds if r["feature"] == "faithfulness"
+    )
+    assert record["run"] == 1
+    assert record["threshold"] == pytest.approx(expected.threshold)
+
+
+def test_ablation_summary_contains_all_four_arms(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import run_single_feature_ablation
+
+    paths = []
+    for run in range(1, 4):
+        path = tmp_path / f"features_{run}.csv"
+        _write_feature_file(path, seed=run)
+        paths.append(path)
+
+    result = run_single_feature_ablation(paths)
+
+    assert list(result.summary_df["arm"]) == [
+        "faithfulness_only",
+        "answer_relevancy_only",
+        "context_relevancy_only",
+        "ragas_3feature_classifier",
+    ]
+    assert len(result.per_run_df) == 12
+    assert (result.summary_df["n_runs"] == 3).all()
+    for metric in ["threshold", "roc_auc", "accuracy", "f1", "fpr"]:
+        assert f"{metric}_mean" in result.summary_df.columns
+        assert f"{metric}_std" in result.summary_df.columns
+
+
+def test_ablation_classifier_beats_weakest_feature(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import run_single_feature_ablation
+
+    path = tmp_path / "features_1.csv"
+    _write_feature_file(path)
+
+    result = run_single_feature_ablation([path])
+    by_arm = result.per_run_df.set_index("arm")["f1"]
+
+    assert by_arm["ragas_3feature_classifier"] > by_arm["context_relevancy_only"]
+
+
+def test_ablation_rejects_missing_columns(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import run_single_feature_ablation
+
+    path = tmp_path / "features_1.csv"
+    _write_feature_file(path)
+    pd.read_csv(path).drop(columns=["answer_relevancy"]).to_csv(path, index=False)
+
+    with pytest.raises(ValueError, match="answer_relevancy"):
+        run_single_feature_ablation([path])
