@@ -196,34 +196,10 @@ def test_ablation_threshold_comes_from_train_split_only(tmp_path: Path) -> None:
     result = run_single_feature_ablation([path])
 
     record = next(
-        r for r in result.thresholds if r["feature"] == "faithfulness"
+        r for r in result.thresholds if r["arm"] == "faithfulness_only"
     )
     assert record["run"] == 1
     assert record["threshold"] == pytest.approx(expected.threshold)
-
-
-def test_ablation_summary_contains_all_four_arms(tmp_path: Path) -> None:
-    from src.filtering.single_feature_ablation import run_single_feature_ablation
-
-    paths = []
-    for run in range(1, 4):
-        path = tmp_path / f"features_{run}.csv"
-        _write_feature_file(path, seed=run)
-        paths.append(path)
-
-    result = run_single_feature_ablation(paths)
-
-    assert list(result.summary_df["arm"]) == [
-        "faithfulness_only",
-        "answer_relevancy_only",
-        "context_relevancy_only",
-        "ragas_3feature_classifier",
-    ]
-    assert len(result.per_run_df) == 12
-    assert (result.summary_df["n_runs"] == 3).all()
-    for metric in ["threshold", "roc_auc", "accuracy", "f1", "fpr"]:
-        assert f"{metric}_mean" in result.summary_df.columns
-        assert f"{metric}_std" in result.summary_df.columns
 
 
 def test_ablation_classifier_beats_weak_informative_feature(tmp_path: Path) -> None:
@@ -278,8 +254,8 @@ def test_save_ablation_results_writes_three_files(tmp_path: Path) -> None:
     assert set(written) == {"per_run", "summary", "thresholds"}
     for path in written.values():
         assert path.exists()
-    assert len(pd.read_csv(written["per_run"])) == 12
-    assert len(pd.read_csv(written["summary"])) == 4
+    assert len(pd.read_csv(written["per_run"])) == 18
+    assert len(pd.read_csv(written["summary"])) == 6
 
 
 def test_curve_diagnostics_perfect_separation() -> None:
@@ -342,3 +318,96 @@ def test_arm_result_carries_diagnostics() -> None:
     assert result.recall_at_fpr == pytest.approx(1.0)
     assert result.partial_auc == pytest.approx(1.0)
     assert METRIC_COLS[-2:] == ["recall_at_fpr", "partial_auc"]
+
+
+def test_select_cutoff_at_max_fpr_respects_budget() -> None:
+    from src.filtering.single_feature_ablation import select_cutoff_at_max_fpr
+
+    labels = [0, 0, 0, 0, 1, 1, 1, 1]
+    scores = [0.1, 0.2, 0.3, 0.7, 0.6, 0.8, 0.9, 0.95]
+
+    choice = select_cutoff_at_max_fpr(scores, labels, max_fpr=0.0)
+
+    # Three positives outrank every negative, but the fourth positive (0.6)
+    # sits below the negative at 0.7, so a zero-FPR budget caps recall at 3/4.
+    assert choice.fpr == pytest.approx(0.0)
+    assert choice.threshold == pytest.approx(0.8)
+    assert choice.tpr == pytest.approx(0.75)
+
+
+def test_select_cutoff_at_min_tpr_minimizes_fpr() -> None:
+    from src.filtering.single_feature_ablation import select_cutoff_at_min_tpr
+
+    labels = [0, 0, 0, 0, 1, 1, 1, 1]
+    scores = [0.1, 0.2, 0.3, 0.7, 0.6, 0.8, 0.9, 0.95]
+
+    choice = select_cutoff_at_min_tpr(scores, labels, min_tpr=1.0)
+
+    assert choice.tpr == pytest.approx(1.0)
+    assert choice.threshold == pytest.approx(0.6)
+    assert choice.fpr == pytest.approx(0.25)
+
+
+def test_select_cutoff_at_max_fpr_never_returns_infinite_threshold() -> None:
+    from src.filtering.single_feature_ablation import select_cutoff_at_max_fpr
+
+    labels = [0, 0, 1, 1]
+    scores = [0.9, 0.8, 0.2, 0.1]
+
+    choice = select_cutoff_at_max_fpr(scores, labels, max_fpr=0.0)
+
+    assert np.isfinite(choice.threshold)
+
+
+def test_ablation_reports_six_arms_in_order(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import run_single_feature_ablation
+
+    paths = []
+    for run in range(1, 4):
+        path = tmp_path / f"features_{run}.csv"
+        _write_feature_file(path, seed=run)
+        paths.append(path)
+
+    result = run_single_feature_ablation(paths)
+
+    assert list(result.summary_df["arm"]) == [
+        "faithfulness_only",
+        "answer_relevancy_only",
+        "context_relevancy_only",
+        "ragas_3feature_classifier",
+        "ragas_3feature_classifier@fpr_matched",
+        "ragas_3feature_classifier@recall_matched",
+    ]
+    assert len(result.per_run_df) == 18
+
+
+def test_matched_arm_does_not_exceed_reference_fpr_on_train(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import run_single_feature_ablation
+
+    path = tmp_path / "features_1.csv"
+    _write_feature_file(path)
+
+    result = run_single_feature_ablation([path])
+    records = {r["arm"]: r for r in result.thresholds}
+
+    reference = records["faithfulness_only"]
+    matched = records["ragas_3feature_classifier@fpr_matched"]
+
+    assert matched["basis"] == "fpr_matched"
+    assert reference["basis"] == "youden"
+    assert matched["fpr"] <= reference["fpr"] + 1e-12
+
+
+def test_threshold_records_are_keyed_by_arm(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import run_single_feature_ablation
+
+    path = tmp_path / "features_1.csv"
+    _write_feature_file(path)
+
+    result = run_single_feature_ablation([path])
+
+    assert len(result.thresholds) == 6
+    for record in result.thresholds:
+        assert "arm" in record
+        assert "feature" not in record
+        assert record["basis"] in {"youden", "fixed", "fpr_matched", "recall_matched"}

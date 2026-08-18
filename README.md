@@ -168,6 +168,24 @@ given its optimal ROC threshold (Youden's J, fitted on train) and compared with
 the three-feature classifier on the same test split. Reads the 3.1 feature
 files; makes no API calls.
 
+Because a false-positive rate is only meaningful relative to an operating
+point, the classifier is reported three times: at the default 0.5 cutoff, at
+the cutoff matching `faithfulness`'s train false-positive rate
+(`@fpr_matched`), and at the cutoff matching its train recall
+(`@recall_matched`). All cutoffs are selected on train only.
+
+Two columns describe the low-false-positive band the filter deploys in:
+`recall_at_fpr` is the best recall reachable within a 1% false-positive
+budget, and `partial_auc` is the McClish-standardized partial AUC over
+FPR <= 0.05. That standardization maps chance to 0.5 and compresses anything
+worse into a thin band just beneath it, so `partial_auc` cannot show how far
+below chance an arm sits — the full-range `roc_auc` column stays the honest
+headline for that, and it is where `answer_relevancy` and `context_relevancy`
+reveal themselves as uninformative on their own.
+
+The `*_std` columns span three RAGAS scoring runs over the *same* rows and
+split, so they measure scoring jitter, not sampling uncertainty.
+
 ```bash
 python scripts/run_single_feature_ablation.py
 ```

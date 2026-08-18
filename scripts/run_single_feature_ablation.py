@@ -78,6 +78,9 @@ def main() -> None:
         seed=seed,
         model_name=model_name,
         classifier_threshold=float(cfg["classifier_threshold"]),
+        match_reference_feature=cfg["match_reference_feature"],
+        recall_at_fpr=float(cfg["recall_at_fpr"]),
+        partial_auc_max_fpr=float(cfg["partial_auc_max_fpr"]),
     )
     save_ablation_results(result, resolve_path(output_dir))
 

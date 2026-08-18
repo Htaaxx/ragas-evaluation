@@ -29,4 +29,7 @@ single_feature_ablation:
   seed: 42
   model: gradient_boosting
   classifier_threshold: 0.5
+  match_reference_feature: faithfulness
+  recall_at_fpr: 0.01
+  partial_auc_max_fpr: 0.05
   output_dir: results/ragas_filter/ablation

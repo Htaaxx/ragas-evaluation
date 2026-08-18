@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_FEATURE_COLS = ["faithfulness", "answer_relevancy", "context_relevancy"]
 CLASSIFIER_ARM = "ragas_3feature_classifier"
+CLASSIFIER_FPR_MATCHED_ARM = "ragas_3feature_classifier@fpr_matched"
+CLASSIFIER_RECALL_MATCHED_ARM = "ragas_3feature_classifier@recall_matched"
 METRIC_COLS = [
     "threshold",
     "roc_auc",
@@ -66,6 +68,36 @@ class ThresholdChoice:
     youden_j: float
 
 
+def _finite_roc(
+    scores: Sequence[float],
+    labels: Sequence[int],
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """ROC points with the infinite sentinel row dropped.
+
+    ``roc_curve`` prepends a threshold of ``inf`` (TPR and FPR both zero) that
+    no score can ever reach; selecting it would produce an arm that rejects
+    everything while reporting a false-positive rate of zero.
+    """
+    labels_arr = np.asarray(labels, dtype=int)
+    if labels_arr.size == 0:
+        raise ValueError("Cannot select threshold on an empty label array.")
+    if labels_arr.min() == labels_arr.max():
+        raise ValueError(
+            "Threshold selection needs both classes present; "
+            f"got only label {int(labels_arr[0])}."
+        )
+
+    false_positive_rate, true_positive_rate, thresholds = roc_curve(
+        labels_arr, np.asarray(scores, dtype=float)
+    )
+    finite = np.isfinite(thresholds)
+    return (
+        false_positive_rate[finite],
+        true_positive_rate[finite],
+        thresholds[finite],
+    )
+
+
 def select_threshold_youden(
     scores: Sequence[float],
     labels: Sequence[int],
@@ -75,31 +107,66 @@ def select_threshold_youden(
     Scores are never sign-flipped: a feature that separates worse than chance
     is reported as such rather than silently inverted.
     """
-    scores_arr = np.asarray(scores, dtype=float)
-    labels_arr = np.asarray(labels, dtype=int)
-
-    if len(labels_arr) == 0:
-        raise ValueError("Cannot select threshold on an empty label array.")
-
-    if labels_arr.min() == labels_arr.max():
-        raise ValueError(
-            "Threshold selection needs both classes present; "
-            f"got only label {int(labels_arr[0])}."
-        )
-
-    false_positive_rate, true_positive_rate, thresholds = roc_curve(
-        labels_arr, scores_arr
-    )
+    false_positive_rate, true_positive_rate, thresholds = _finite_roc(scores, labels)
     youden_j = true_positive_rate - false_positive_rate
-    # sklearn >= 1.3 prepends an inf sentinel with TPR=FPR=0; exclude it
-    youden_j_masked = np.where(np.isfinite(thresholds), youden_j, -np.inf)
-    best = int(np.argmax(youden_j_masked))
+    best = int(np.argmax(youden_j))
 
     return ThresholdChoice(
         threshold=float(thresholds[best]),
         tpr=float(true_positive_rate[best]),
         fpr=float(false_positive_rate[best]),
         youden_j=float(youden_j[best]),
+    )
+
+
+def select_cutoff_at_max_fpr(
+    scores: Sequence[float],
+    labels: Sequence[int],
+    max_fpr: float,
+) -> ThresholdChoice:
+    """Highest-recall cutoff whose false-positive rate stays within a budget.
+
+    Used to score the classifier at a rival arm's false-positive rate, so the
+    two can be compared at one shared operating point instead of at whichever
+    point each happened to land on.
+    """
+    false_positive_rate, true_positive_rate, thresholds = _finite_roc(scores, labels)
+
+    within_budget = np.flatnonzero(false_positive_rate <= max_fpr)
+    if within_budget.size == 0:
+        # No cutoff is that strict; fall back to the strictest one available.
+        best = int(np.argmin(false_positive_rate))
+    else:
+        best = int(within_budget[np.argmax(true_positive_rate[within_budget])])
+
+    return ThresholdChoice(
+        threshold=float(thresholds[best]),
+        tpr=float(true_positive_rate[best]),
+        fpr=float(false_positive_rate[best]),
+        youden_j=float(true_positive_rate[best] - false_positive_rate[best]),
+    )
+
+
+def select_cutoff_at_min_tpr(
+    scores: Sequence[float],
+    labels: Sequence[int],
+    min_tpr: float,
+) -> ThresholdChoice:
+    """Lowest-false-positive cutoff that still reaches a required recall."""
+    false_positive_rate, true_positive_rate, thresholds = _finite_roc(scores, labels)
+
+    reaching_recall = np.flatnonzero(true_positive_rate >= min_tpr)
+    if reaching_recall.size == 0:
+        # That recall is unreachable; fall back to the highest recall available.
+        best = int(np.argmax(true_positive_rate))
+    else:
+        best = int(reaching_recall[np.argmin(false_positive_rate[reaching_recall])])
+
+    return ThresholdChoice(
+        threshold=float(thresholds[best]),
+        tpr=float(true_positive_rate[best]),
+        fpr=float(false_positive_rate[best]),
+        youden_j=float(true_positive_rate[best] - false_positive_rate[best]),
     )
 
 
@@ -225,23 +292,19 @@ def evaluate_single_feature(
     return result, choice
 
 
-def evaluate_multi_feature_classifier(
+def fit_classifier_probabilities(
     X_train: pd.DataFrame,
     y_train: pd.Series,
     X_test: pd.DataFrame,
-    y_test: pd.Series,
-    run: int,
     model_name: str = "gradient_boosting",
-    threshold: float = 0.5,
     random_state: int = 42,
-    recall_at_fpr: float = 0.01,
-    partial_auc_max_fpr: float = 0.05,
-) -> ArmResult:
-    """Fit the shared sklearn pipeline on all features and score it on test.
+) -> Tuple[pd.Series, pd.Series]:
+    """Fit the shared pipeline once and return positive-class scores.
 
     The pipeline definition comes from ``get_default_models`` so this arm is
     identical to the one trained in notebook 3.2, including its median
-    imputer.
+    imputer. Train scores are returned too because the matched cutoffs must be
+    selected on train.
     """
     models = get_default_models(random_state=random_state)
     if model_name not in models:
@@ -251,16 +314,10 @@ def evaluate_multi_feature_classifier(
 
     model = clone(models[model_name])
     model.fit(X_train, y_train)
-    probabilities = model.predict_proba(X_test)[:, 1]
 
-    return _arm_result(
-        run=run,
-        arm=CLASSIFIER_ARM,
-        threshold=threshold,
-        y_test=y_test,
-        test_scores=pd.Series(probabilities, index=X_test.index),
-        recall_at_fpr=recall_at_fpr,
-        partial_auc_max_fpr=partial_auc_max_fpr,
+    return (
+        pd.Series(model.predict_proba(X_train)[:, 1], index=X_train.index),
+        pd.Series(model.predict_proba(X_test)[:, 1], index=X_test.index),
     )
 
 
@@ -293,6 +350,7 @@ def run_single_feature_ablation(
     seed: int = 42,
     model_name: str = "gradient_boosting",
     classifier_threshold: float = 0.5,
+    match_reference_feature: str = "faithfulness",
     recall_at_fpr: float = 0.01,
     partial_auc_max_fpr: float = 0.05,
 ) -> AblationResult:
@@ -301,10 +359,21 @@ def run_single_feature_ablation(
     One run per feature file. Every arm within a run is evaluated on the same
     test split, so differences cannot come from the data partition.
 
+    The classifier is reported three times: at the default cutoff, at the
+    cutoff matching the reference feature's train false-positive rate
+    (``@fpr_matched``), and at the cutoff matching its train recall
+    (``@recall_matched``). This answers: what does the classifier do at the
+    reference feature's own operating point?
+
     ``recall_at_fpr`` and ``partial_auc_max_fpr`` define the low-FPR reporting
     band for all arms.
     """
     cols = list(feature_cols or DEFAULT_FEATURE_COLS)
+    if match_reference_feature not in cols:
+        raise ValueError(
+            f"match_reference_feature `{match_reference_feature}` is not "
+            f"among the feature columns {cols}."
+        )
     arm_results: List[ArmResult] = []
     thresholds: List[Dict[str, Any]] = []
 
@@ -324,6 +393,7 @@ def run_single_feature_ablation(
             random_state=seed,
         )
 
+        feature_choices: Dict[str, ThresholdChoice] = {}
         for col in cols:
             result, choice = evaluate_single_feature(
                 feature=col,
@@ -336,29 +406,72 @@ def run_single_feature_ablation(
                 partial_auc_max_fpr=partial_auc_max_fpr,
             )
             arm_results.append(result)
-            thresholds.append({"run": run, "feature": col, **asdict(choice)})
-
-        arm_results.append(
-            evaluate_multi_feature_classifier(
-                X_train=X_train,
-                y_train=y_train,
-                X_test=X_test,
-                y_test=y_test,
-                run=run,
-                model_name=model_name,
-                threshold=classifier_threshold,
-                random_state=seed,
-                recall_at_fpr=recall_at_fpr,
-                partial_auc_max_fpr=partial_auc_max_fpr,
+            feature_choices[col] = choice
+            thresholds.append(
+                {
+                    "run": run,
+                    "arm": f"{col}_only",
+                    "basis": "youden",
+                    **asdict(choice),
+                }
             )
+
+        train_probabilities, test_probabilities = fit_classifier_probabilities(
+            X_train=X_train,
+            y_train=y_train,
+            X_test=X_test,
+            model_name=model_name,
+            random_state=seed,
         )
+        reference = feature_choices[match_reference_feature]
+        matched_cutoffs = {
+            CLASSIFIER_ARM: (
+                ThresholdChoice(
+                    threshold=float(classifier_threshold),
+                    tpr=float("nan"),
+                    fpr=float("nan"),
+                    youden_j=float("nan"),
+                ),
+                "fixed",
+            ),
+            CLASSIFIER_FPR_MATCHED_ARM: (
+                select_cutoff_at_max_fpr(
+                    train_probabilities, y_train, max_fpr=reference.fpr
+                ),
+                "fpr_matched",
+            ),
+            CLASSIFIER_RECALL_MATCHED_ARM: (
+                select_cutoff_at_min_tpr(
+                    train_probabilities, y_train, min_tpr=reference.tpr
+                ),
+                "recall_matched",
+            ),
+        }
+
+        for arm, (choice, basis) in matched_cutoffs.items():
+            arm_results.append(
+                _arm_result(
+                    run=run,
+                    arm=arm,
+                    threshold=choice.threshold,
+                    y_test=y_test,
+                    test_scores=test_probabilities,
+                    recall_at_fpr=recall_at_fpr,
+                    partial_auc_max_fpr=partial_auc_max_fpr,
+                )
+            )
+            # _safe_json_dump writes NaN, which Python reads back but strict
+            # JSON parsers reject; that is acceptable for this diagnostic file.
+            thresholds.append(
+                {"run": run, "arm": arm, "basis": basis, **asdict(choice)}
+            )
 
         logger.info(
             "Run %d complete: train=%d, test=%d, arms=%d",
             run,
             len(X_train),
             len(X_test),
-            len(cols) + 1,
+            len(cols) + 3,
         )
 
     per_run_df = pd.DataFrame([asdict(r) for r in arm_results])
