@@ -37,7 +37,7 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 
-from ..helper import _ensure_path, get_default_models
+from ..helper import _ensure_path, _safe_json_dump, get_default_models
 
 logger = logging.getLogger(__name__)
 
@@ -284,3 +284,43 @@ def run_single_feature_ablation(
         summary_df=summarize_arms(per_run_df),
         thresholds=thresholds,
     )
+
+
+def resolve_feature_paths(
+    features_dir: Union[str, Path],
+    n_runs: int,
+    filename_template: str = "merged_ragas_features_{run}.csv",
+) -> List[Path]:
+    """Build the per-run feature file paths, failing loudly on a missing run."""
+    directory = _ensure_path(features_dir)
+    paths: List[Path] = []
+
+    for run in range(1, n_runs + 1):
+        path = directory / filename_template.format(run=run)
+        if not path.exists():
+            raise FileNotFoundError(f"Feature file not found: {path}")
+        paths.append(path)
+
+    return paths
+
+
+def save_ablation_results(
+    result: AblationResult,
+    output_dir: Union[str, Path],
+) -> Dict[str, Path]:
+    """Write per-run metrics, the aggregated summary, and chosen thresholds."""
+    directory = _ensure_path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+
+    paths = {
+        "per_run": directory / "single_feature_per_run.csv",
+        "summary": directory / "single_feature_summary.csv",
+        "thresholds": directory / "single_feature_thresholds.json",
+    }
+
+    result.per_run_df.to_csv(paths["per_run"], index=False, encoding="utf-8-sig")
+    result.summary_df.to_csv(paths["summary"], index=False, encoding="utf-8-sig")
+    _safe_json_dump(result.thresholds, paths["thresholds"])
+
+    logger.info("Saved ablation results to %s", directory)
+    return paths

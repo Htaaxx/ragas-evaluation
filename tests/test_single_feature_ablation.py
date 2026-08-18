@@ -200,3 +200,36 @@ def test_ablation_rejects_missing_columns(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="answer_relevancy"):
         run_single_feature_ablation([path])
+
+
+def test_resolve_feature_paths_reports_missing_file(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import resolve_feature_paths
+
+    _write_feature_file(tmp_path / "merged_ragas_features_1.csv")
+
+    with pytest.raises(FileNotFoundError, match="merged_ragas_features_2.csv"):
+        resolve_feature_paths(tmp_path, n_runs=2)
+
+
+def test_save_ablation_results_writes_three_files(tmp_path: Path) -> None:
+    from src.filtering.single_feature_ablation import (
+        resolve_feature_paths,
+        run_single_feature_ablation,
+        save_ablation_results,
+    )
+
+    for run in range(1, 4):
+        _write_feature_file(
+            tmp_path / f"merged_ragas_features_{run}.csv", seed=run
+        )
+    paths = resolve_feature_paths(tmp_path, n_runs=3)
+    result = run_single_feature_ablation(paths)
+
+    output_dir = tmp_path / "ablation"
+    written = save_ablation_results(result, output_dir)
+
+    assert set(written) == {"per_run", "summary", "thresholds"}
+    for path in written.values():
+        assert path.exists()
+    assert len(pd.read_csv(written["per_run"])) == 12
+    assert len(pd.read_csv(written["summary"])) == 4
