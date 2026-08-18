@@ -51,6 +51,8 @@ METRIC_COLS = [
     "recall",
     "f1",
     "fpr",
+    "recall_at_fpr",
+    "partial_auc",
 ]
 
 
@@ -118,6 +120,34 @@ def _point_metrics(
     }
 
 
+def _curve_diagnostics(
+    y_true: Sequence[int],
+    scores: Sequence[float],
+    recall_at_fpr: float = 0.01,
+    partial_auc_max_fpr: float = 0.05,
+) -> Dict[str, float]:
+    """Describe an arm's behaviour in the low-false-positive regime.
+
+    ``recall_at_fpr`` is the highest recall reachable without exceeding the
+    given false-positive budget — the question a deployed filter actually
+    asks. ``partial_auc`` is scikit-learn's McClish-standardized partial AUC
+    over ``[0, partial_auc_max_fpr]``; standardization maps chance to 0.5 and
+    compresses everything worse than chance into a thin band just beneath it
+    (about 0.487 at ``max_fpr=0.05``), so it cannot express how far below
+    chance an arm sits. The full-range ``roc_auc`` column remains the honest
+    headline for that.
+    """
+    false_positive_rate, true_positive_rate, _ = roc_curve(y_true, scores)
+    within_budget = true_positive_rate[false_positive_rate <= recall_at_fpr]
+
+    return {
+        "recall_at_fpr": float(within_budget.max()) if within_budget.size else 0.0,
+        "partial_auc": float(
+            roc_auc_score(y_true, scores, max_fpr=partial_auc_max_fpr)
+        ),
+    }
+
+
 @dataclass
 class ArmResult:
     """Test-set metrics for one comparison arm within one run."""
@@ -131,6 +161,40 @@ class ArmResult:
     recall: float
     f1: float
     fpr: float
+    recall_at_fpr: float
+    partial_auc: float
+
+
+def _arm_result(
+    run: int,
+    arm: str,
+    threshold: float,
+    y_test: pd.Series,
+    test_scores: pd.Series,
+    recall_at_fpr: float = 0.01,
+    partial_auc_max_fpr: float = 0.05,
+) -> ArmResult:
+    """Assemble one arm's test metrics from its scores and its cutoff.
+
+    Every arm — single feature or classifier — goes through here, so all arms
+    are scored by identical code and the diagnostics can never be computed one
+    way for one arm and another way for its rival.
+    """
+    y_pred = (test_scores >= threshold).astype(int)
+
+    return ArmResult(
+        run=run,
+        arm=arm,
+        threshold=float(threshold),
+        roc_auc=float(roc_auc_score(y_test, test_scores)),
+        **_point_metrics(y_test, y_pred),
+        **_curve_diagnostics(
+            y_test,
+            test_scores,
+            recall_at_fpr=recall_at_fpr,
+            partial_auc_max_fpr=partial_auc_max_fpr,
+        ),
+    )
 
 
 def evaluate_single_feature(
@@ -140,6 +204,8 @@ def evaluate_single_feature(
     test_scores: pd.Series,
     y_test: pd.Series,
     run: int,
+    recall_at_fpr: float = 0.01,
+    partial_auc_max_fpr: float = 0.05,
 ) -> Tuple[ArmResult, ThresholdChoice]:
     """Threshold one feature on train, then score that threshold on test."""
     train_median = float(train_scores.median())
@@ -147,14 +213,14 @@ def evaluate_single_feature(
     test_filled = test_scores.fillna(train_median)
 
     choice = select_threshold_youden(train_filled, y_train)
-    y_pred = (test_filled >= choice.threshold).astype(int)
-
-    result = ArmResult(
+    result = _arm_result(
         run=run,
         arm=f"{feature}_only",
         threshold=choice.threshold,
-        roc_auc=float(roc_auc_score(y_test, test_filled)),
-        **_point_metrics(y_test, y_pred),
+        y_test=y_test,
+        test_scores=test_filled,
+        recall_at_fpr=recall_at_fpr,
+        partial_auc_max_fpr=partial_auc_max_fpr,
     )
     return result, choice
 
@@ -168,6 +234,8 @@ def evaluate_multi_feature_classifier(
     model_name: str = "gradient_boosting",
     threshold: float = 0.5,
     random_state: int = 42,
+    recall_at_fpr: float = 0.01,
+    partial_auc_max_fpr: float = 0.05,
 ) -> ArmResult:
     """Fit the shared sklearn pipeline on all features and score it on test.
 
@@ -184,14 +252,15 @@ def evaluate_multi_feature_classifier(
     model = clone(models[model_name])
     model.fit(X_train, y_train)
     probabilities = model.predict_proba(X_test)[:, 1]
-    y_pred = (probabilities >= threshold).astype(int)
 
-    return ArmResult(
+    return _arm_result(
         run=run,
         arm=CLASSIFIER_ARM,
-        threshold=float(threshold),
-        roc_auc=float(roc_auc_score(y_test, probabilities)),
-        **_point_metrics(y_test, y_pred),
+        threshold=threshold,
+        y_test=y_test,
+        test_scores=pd.Series(probabilities, index=X_test.index),
+        recall_at_fpr=recall_at_fpr,
+        partial_auc_max_fpr=partial_auc_max_fpr,
     )
 
 
@@ -224,11 +293,16 @@ def run_single_feature_ablation(
     seed: int = 42,
     model_name: str = "gradient_boosting",
     classifier_threshold: float = 0.5,
+    recall_at_fpr: float = 0.01,
+    partial_auc_max_fpr: float = 0.05,
 ) -> AblationResult:
     """Compare each single RAGAS feature against the multi-feature classifier.
 
     One run per feature file. Every arm within a run is evaluated on the same
     test split, so differences cannot come from the data partition.
+
+    ``recall_at_fpr`` and ``partial_auc_max_fpr`` define the low-FPR reporting
+    band for all arms.
     """
     cols = list(feature_cols or DEFAULT_FEATURE_COLS)
     arm_results: List[ArmResult] = []
@@ -258,6 +332,8 @@ def run_single_feature_ablation(
                 test_scores=X_test[col],
                 y_test=y_test,
                 run=run,
+                recall_at_fpr=recall_at_fpr,
+                partial_auc_max_fpr=partial_auc_max_fpr,
             )
             arm_results.append(result)
             thresholds.append({"run": run, "feature": col, **asdict(choice)})
@@ -272,6 +348,8 @@ def run_single_feature_ablation(
                 model_name=model_name,
                 threshold=classifier_threshold,
                 random_state=seed,
+                recall_at_fpr=recall_at_fpr,
+                partial_auc_max_fpr=partial_auc_max_fpr,
             )
         )
 

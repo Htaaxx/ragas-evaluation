@@ -280,3 +280,65 @@ def test_save_ablation_results_writes_three_files(tmp_path: Path) -> None:
         assert path.exists()
     assert len(pd.read_csv(written["per_run"])) == 12
     assert len(pd.read_csv(written["summary"])) == 4
+
+
+def test_curve_diagnostics_perfect_separation() -> None:
+    from src.filtering.single_feature_ablation import _curve_diagnostics
+
+    y_true = [0, 0, 1, 1]
+    scores = [0.1, 0.2, 0.8, 0.9]
+
+    diagnostics = _curve_diagnostics(y_true, scores)
+
+    assert diagnostics["recall_at_fpr"] == pytest.approx(1.0)
+    assert diagnostics["partial_auc"] == pytest.approx(1.0)
+
+
+def test_curve_diagnostics_recall_capped_by_fpr_budget() -> None:
+    from src.filtering.single_feature_ablation import _curve_diagnostics
+
+    # Ten negatives and ten positives. The top four scores are positives, then
+    # one negative outranks the remaining six positives. Allowing 10% FPR (one
+    # of ten negatives) therefore admits at most those four positives.
+    y_true = [1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1] + [0] * 9
+    scores = [1.0, 0.99, 0.98, 0.97, 0.96, 0.5, 0.49, 0.48, 0.47, 0.46, 0.45]
+    scores += [0.4, 0.39, 0.38, 0.37, 0.36, 0.35, 0.34, 0.33, 0.32]
+
+    diagnostics = _curve_diagnostics(y_true, scores, recall_at_fpr=0.0)
+
+    assert diagnostics["recall_at_fpr"] == pytest.approx(4 / 10)
+
+
+def test_curve_diagnostics_partial_auc_compresses_below_chance() -> None:
+    from src.filtering.single_feature_ablation import _curve_diagnostics
+
+    # Scores are perfectly inverted, so the arm is as bad as an arm can be.
+    # McClish standardization still reports barely under 0.5 — its lower bound
+    # at max_fpr=0.05 is about 0.487 — so partial_auc cannot express how much
+    # worse than chance an arm is. That is why full-range roc_auc stays the
+    # headline for the two features that score below 0.5.
+    y_true = [0, 0, 1, 1]
+    scores = [0.9, 0.8, 0.2, 0.1]
+
+    diagnostics = _curve_diagnostics(y_true, scores)
+
+    assert 0.48 < diagnostics["partial_auc"] < 0.5
+    assert diagnostics["recall_at_fpr"] == pytest.approx(0.0)
+
+
+def test_arm_result_carries_diagnostics() -> None:
+    from src.filtering.single_feature_ablation import METRIC_COLS, _arm_result
+
+    result = _arm_result(
+        run=1,
+        arm="demo_only",
+        threshold=0.5,
+        y_test=pd.Series([0, 0, 1, 1]),
+        test_scores=pd.Series([0.1, 0.2, 0.8, 0.9]),
+    )
+
+    assert result.arm == "demo_only"
+    assert result.roc_auc == pytest.approx(1.0)
+    assert result.recall_at_fpr == pytest.approx(1.0)
+    assert result.partial_auc == pytest.approx(1.0)
+    assert METRIC_COLS[-2:] == ["recall_at_fpr", "partial_auc"]
