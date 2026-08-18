@@ -161,6 +161,27 @@ results/ragas_filter/ragas_filter_merged_summary.csv
 
 Library entry points: `src/filtering/ragas_filter_trainer.py`, `ragas_filter.py`.
 
+### 3.3 Single-feature ablation
+
+Answers the question "why three RAGAS signals instead of one?". Each feature is
+given its optimal ROC threshold (Youden's J, fitted on train) and compared with
+the three-feature classifier on the same test split. Reads the 3.1 feature
+files; makes no API calls.
+
+```bash
+python scripts/run_single_feature_ablation.py
+```
+
+**Outputs:**
+
+```text
+results/ragas_filter/ablation/single_feature_per_run.csv
+results/ragas_filter/ablation/single_feature_summary.csv
+results/ragas_filter/ablation/single_feature_thresholds.json
+```
+
+Library entry point: `src/filtering/single_feature_ablation.py`.
+
 ---
 
 ## Baseline: LLM-as-judge (notebook 4)

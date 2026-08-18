@@ -35,7 +35,10 @@ __all__ = [
     "classification_report_by_dataset",
     "load_and_split",
     "run_ragas_filter",
+    "run_single_feature_ablation",
+    "save_ablation_results",
     "select_threshold_min_fpr",
+    "select_threshold_youden",
     "to_base_id",
     "train_classifier",
     "train_ragas_filter",
@@ -53,6 +56,18 @@ _LAZY_ATTRS = {
     "run_ragas_filter": (".ragas_filter", "run_ragas_filter"),
     "RagasFilterTrainer": (".ragas_filter_trainer", "RagasFilterTrainer"),
     "train_ragas_filter": (".ragas_filter_trainer", "train_ragas_filter"),
+    "run_single_feature_ablation": (
+        ".single_feature_ablation",
+        "run_single_feature_ablation",
+    ),
+    "save_ablation_results": (
+        ".single_feature_ablation",
+        "save_ablation_results",
+    ),
+    "select_threshold_youden": (
+        ".single_feature_ablation",
+        "select_threshold_youden",
+    ),
 }
 
 
