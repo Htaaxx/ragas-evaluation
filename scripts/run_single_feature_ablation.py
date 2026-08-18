@@ -10,6 +10,7 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -24,6 +25,11 @@ DEFAULT_CONFIG = "configs/experiments/filter_training.yaml"
 CONFIG_SECTION = "single_feature_ablation"
 
 logger = logging.getLogger(__name__)
+
+
+def _override(cli_value: Any, config_value: Any) -> Any:
+    """Prefer an explicit CLI value, including falsy ones like 0 or 0.0."""
+    return config_value if cli_value is None else cli_value
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,12 +56,12 @@ def main() -> None:
             f"Section `{CONFIG_SECTION}` not found in {args.config}"
         )
 
-    features_dir = args.features_dir or cfg["features_dir"]
-    n_runs = args.n_runs or int(cfg["n_runs"])
-    test_size = args.test_size or float(cfg["test_size"])
-    seed = args.seed or int(cfg["seed"])
-    model_name = args.model or cfg["model"]
-    output_dir = args.output_dir or cfg["output_dir"]
+    features_dir = _override(args.features_dir, cfg["features_dir"])
+    n_runs = int(_override(args.n_runs, cfg["n_runs"]))
+    test_size = float(_override(args.test_size, cfg["test_size"]))
+    seed = int(_override(args.seed, cfg["seed"]))
+    model_name = _override(args.model, cfg["model"])
+    output_dir = _override(args.output_dir, cfg["output_dir"])
 
     feature_paths = resolve_feature_paths(
         resolve_path(features_dir),
