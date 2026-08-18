@@ -19,25 +19,18 @@ Label convention:
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict, dataclass
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from dataclasses import dataclass
+from typing import Dict, Sequence
 
 import numpy as np
-import pandas as pd
-from sklearn.base import clone
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
     f1_score,
     precision_score,
     recall_score,
-    roc_auc_score,
     roc_curve,
 )
-from sklearn.model_selection import train_test_split
-
-from ..helper import _ensure_path, _safe_json_dump, get_default_models
 
 logger = logging.getLogger(__name__)
 
