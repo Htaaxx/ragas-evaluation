@@ -2,16 +2,22 @@
                     HUONG DAN CAI DAT - RAGAS Answer Filtering
 ================================================================================
 
-Du an nay xay dung mot bo loc chat luong cau tra loi sau sinh trong he thong 
-Retrieval-Augmented Generation (RAG). Thanh phan truy xuat duoc gia dinh la 
-chinh xac; bo loc co nhiem vu quyet dinh lieu cau tra loi duoc sinh ra co trung 
-huc (faithful) voi ngu canh da truy xuat hay khong (premise = context, 
-hypothesis = answer). Pipeline:
+Du an nay xay dung mot bo loc chat luong cau tra loi sau sinh trong he thong
+Retrieval-Augmented Generation (RAG). Thanh phan truy xuat duoc gia dinh la
+chinh xac; bo loc co nhiem vu quyet dinh lieu cau tra loi duoc sinh ra co
+chap nhan duoc hay khong dua tren context da truy xuat.
+
+Pipeline:
 
   retrieve -> generate -> filter(context, answer) -> accept / reject
 
-Phuong phap chinh: trich dac trung RAGAS (black-box) roi huan luyen bo loc
-sklearn. Baseline: LLM-as-judge va DeBERTa / NLI.
+Phuong phap chinh:
+  Trich dac trung RAGAS (black-box) roi huan luyen bo loc sklearn.
+
+Baseline:
+  Faithfulness Threshold
+  LLM-as-judge
+  DeBERTa / NLI
 
 --------------------------------------------------------------------------------
 1. YEU CAU HE THONG
@@ -19,31 +25,57 @@ sklearn. Baseline: LLM-as-judge va DeBERTa / NLI.
 
   - He dieu hanh: Windows / macOS / Linux
   - Python >= 3.10 (khuyen nghi 3.11 hoac 3.12)
-  - Ket noi Internet (cai thu vien, goi API OpenAI, tai model HuggingFace)
-  - Dung luong o dia: khoang 5 GB (moi truong + model)
+  - Ket noi Internet:
+      + cai thu vien
+      + goi API OpenAI
+      + tai model HuggingFace
+  - Dung luong o dia: khoang 5 GB
+    (moi truong + model)
 
   Tuy chon theo muc dich:
 
-  - Chay RAGAS / LLM-judge: can OPENAI_API_KEY (xem muc 5)
+  - Chay RAGAS / LLM-judge:
+      can OPENAI_API_KEY (xem muc 5)
+
+  - Chay Faithfulness Threshold:
+      khong can goi API neu da co RAGAS features
+      tu buoc trich dac trung.
+
   - Train DeBERTa tren GPU NVIDIA (khuyen nghi):
-      * CUDA tuong thich
-      * GPU >= 4 GB VRAM (cau hinh batch_size=1 da toi uu cho laptop)
-  - CPU van chay duoc DeBERTa/NLI nhung cham hon nhieu
+      + CUDA tuong thich
+      + GPU >= 4 GB VRAM
+      + cau hinh batch_size=1 da toi uu cho laptop
+
+  - CPU van chay duoc DeBERTa/NLI nhung cham hon nhieu.
 
 --------------------------------------------------------------------------------
 2. CONG CU VA MOI TRUONG PHAT TRIEN
 --------------------------------------------------------------------------------
 
   Cong cu can thiet:
-  - Git            : clone ma nguon
-  - Python / venv  : moi truong ao (hoac Conda)
-  - pip            : cai thu vien Python
-  - Jupyter / VS Code / Cursor : chay notebook (tuy chon)
-  - Trinh duyet    : tai models/ tu Google Drive (tuy chon)
+
+  - Git
+      clone ma nguon
+
+  - Python / venv
+      moi truong ao (hoac Conda)
+
+  - pip
+      cai thu vien Python
+
+  - Jupyter / VS Code / Cursor
+      chay notebook (tuy chon)
+
+  - Trinh duyet
+      tai models/ tu Google Drive (tuy chon)
 
   Moi truong ao (khuyen nghi):
-  - Ten goi y: ragas-eval
-  - Python trong moi truong: 3.10+
+
+  - Ten goi y:
+      ragas-eval
+
+  - Python trong moi truong:
+      3.10+
 
 --------------------------------------------------------------------------------
 3. CAI DAT BUOC BO
@@ -55,7 +87,7 @@ sklearn. Baseline: LLM-as-judge va DeBERTa / NLI.
       cd ragas-evaluation
 
       (Neu da co san thu muc ma nguon thi chi can cd vao thu muc goc
-       — thu muc chua file HuongDanCaiDat.txt nay.)
+       - thu muc chua file HuongDanCaiDat.txt nay.)
 
   Buoc 2. Tao moi truong ao
 
@@ -67,8 +99,10 @@ sklearn. Baseline: LLM-as-judge va DeBERTa / NLI.
       Linux / macOS:
           source venv/bin/activate
 
-      (Hoac Conda: conda create -n ragas-eval python=3.11 -y
-       roi conda activate ragas-eval)
+      (Hoac Conda:
+          conda create -n ragas-eval python=3.11 -y
+          conda activate ragas-eval
+       )
 
   Buoc 3. Cai thu vien Python
 
@@ -80,7 +114,9 @@ sklearn. Baseline: LLM-as-judge va DeBERTa / NLI.
 
   Buoc 4. Cau hinh API key
 
-      - Tao file .env o thu muc goc du an (khong co file mau .env_template).
+      - Tao file .env o thu muc goc du an
+        (khong co file mau .env_template).
+
       - Them it nhat:
 
           OPENAI_API_KEY=sk-...
@@ -98,63 +134,107 @@ sklearn. Baseline: LLM-as-judge va DeBERTa / NLI.
 
           https://drive.google.com/drive/folders/1ZrcY2-_Llr5GJSeZESIXcUmcUWDfjjBc?usp=sharing
 
-      Dat models/ ngay duoi thu muc goc du an (cung cap voi src/, notebooks/, data/).
+      Dat models/ ngay duoi thu muc goc du an
+      (cung cap voi src/, notebooks/, data/).
 
 --------------------------------------------------------------------------------
 4. THU VIEN CHINH (requirements.txt)
 --------------------------------------------------------------------------------
 
   RAGAS + LangChain (da pin phien ban):
+
     ragas==0.1.9
     langchain==0.2.16
     langchain-core==0.2.43
     langchain-openai==0.1.25
 
   Mo hinh / NLP:
-    torch, transformers==4.40.2, tokenizers==0.19.1
-    sentence-transformers, sentencepiece, nltk
+
+    torch
+    transformers==4.40.2
+    tokenizers==0.19.1
+    sentence-transformers
+    sentencepiece
+    nltk
 
   Hoc may / xu ly so lieu:
-    scikit-learn, xgboost, pandas, numpy, scipy
+
+    scikit-learn
+    xgboost
+    pandas
+    numpy
+    scipy
 
   SDK goi LLM:
+
     openai (>=1.0.0)
     google-genai
 
   Cau hinh / tien ich:
-    python-dotenv, pyyaml, tqdm, huggingface-hub, datasets
+
+    python-dotenv
+    pyyaml
+    tqdm
+    huggingface-hub
+    datasets
 
   Truc quan (notebook):
-    matplotlib, seaborn
+
+    matplotlib
+    seaborn
 
   Kiem thu (dev, cai them neu can):
+
     pip install pytest
 
 --------------------------------------------------------------------------------
 5. NHA CUNG CAP LLM VA BIEN MOI TRUONG
 --------------------------------------------------------------------------------
 
-  Provider / muc dich   | Bien moi truong (.env)   | Ghi chu
-  ----------------------|--------------------------|---------------------------
-  OpenAI (RAGAS)        | OPENAI_API_KEY           | Bat buoc cho notebook 3.1
-  OpenAI (LLM-judge)    | OPENAI_API_KEY           | Bat buoc cho notebook 4
-  Hugging Face (tuy chon)| HUGGINGFACE_API_KEY     | Token HF; DeBERTa public
-                                                 | van tai duoc khong token
-  Google (tuy chon)     | GOOGLE_API_KEY           | Neu notebook doc toi
+  Provider / muc dich       | Bien moi truong (.env)   | Ghi chu
+  --------------------------|--------------------------|--------------------------
+  OpenAI (RAGAS)            | OPENAI_API_KEY           | Bat buoc cho notebook 3.1
+  OpenAI (LLM-judge)        | OPENAI_API_KEY           | Bat buoc cho notebook 4
+  Hugging Face (tuy chon)   | HUGGINGFACE_API_KEY     | Token HF; DeBERTa public
+                            |                          | van tai duoc khong token
+  Google (tuy chon)         | GOOGLE_API_KEY           | Neu notebook doc toi
 
   Chi can dien key cho (cac) dich vu ban thuc su dung.
-  DeBERTa / NLI chu yeu dung model HuggingFace public
-  (MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli); khong bat buoc OpenAI.
+
+  RAGAS feature extraction su dung:
+    - gpt-4o-mini
+    - text-embedding-3-small
+
+  LLM-as-judge su dung:
+    - gpt-4o-mini (mac dinh)
+
+  DeBERTa / NLI chu yeu dung model HuggingFace public:
+
+    MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli
+
+  Do do:
+    - RAGAS can OPENAI_API_KEY.
+    - LLM-as-judge can OPENAI_API_KEY.
+    - Faithfulness Threshold khong can API neu RAGAS features da co.
+    - DeBERTa / NLI khong bat buoc OpenAI.
 
 --------------------------------------------------------------------------------
 6. KIEM TRA CAI DAT
 --------------------------------------------------------------------------------
 
-  (Kich hoat venv truoc)
+  Kich hoat venv truoc.
 
-  python --version
-  pip show ragas openai transformers scikit-learn
-  python -c "import ragas, openai, transformers; print('ok')"
+  Kiem tra Python:
+
+      python --version
+
+  Kiem tra cac package chinh:
+
+      pip show ragas openai transformers scikit-learn
+
+  Kiem tra import:
+
+      python -c "import ragas, openai, transformers; print('ok')"
 
   Neu da cai pytest:
 
@@ -166,34 +246,134 @@ sklearn. Baseline: LLM-as-judge va DeBERTa / NLI.
 7. CAU TRUC THU MUC CHINH (sau khi cai dat)
 --------------------------------------------------------------------------------
 
-  HuongDanCaiDat.txt / HuongDanSuDung.txt
+  HuongDanCaiDat.txt
+  HuongDanSuDung.txt
   README.md
   requirements.txt
-  .env                         - (tao o Buoc 4; khong commit)
+
+  .env
+      - tao o Buoc 4
+      - khong commit
+
   configs/
-    filtering/deberta_filter.yaml
-    experiments/filter_training.yaml
+    filtering/
+      deberta_filter.yaml
+    experiments/
+      filter_training.yaml
+
   data/
-    labeled_merged.csv         - tap gan nhan chinh
-    labeled_merged_test.csv    - tap test dong bang (holdout)
+    labeled_merged.csv
+      - tap gan nhan chinh
+
+    labeled_merged_test.csv
+      - tap test dong bang (holdout)
+
   notebooks/
-    3.1_ragas-feature-extraction.ipynb   - phuong phap chinh (buoc 1)
-    3.2_filter-training.ipynb            - phuong phap chinh (buoc 2)
-    4_llm-judge-filter.ipynb             - baseline LLM-judge
-    5_deberta_nli_baseline.ipynb         - baseline DeBERTa / NLI
+
+    3.1_ragas-feature-extraction.ipynb
+      - trich dac trung RAGAS
+      - buoc dau cua phuong phap chinh
+
+    3.2_filter-training.ipynb
+      - huan luyen RAGAS-feature filter
+      - phuong phap chinh
+
+    3.3_faithfulness-threshold-baseline.ipynb
+      - baseline Faithfulness Threshold
+      - single-metric baseline
+      - khong huan luyen classifier
+
+    4_llm-judge-filter.ipynb
+      - baseline LLM-as-judge
+
+    5_deberta_nli_baseline.ipynb
+      - baseline DeBERTa / NLI
+
   scripts/
+
     run_deberta_nli_baseline.py
-    train_filter.py / evaluate_filter.py
+
+    train_filter.py
+    evaluate_filter.py
+
   src/
-    filtering/                 - thu vien loc (RAGAS, LLM-judge, DeBERTa)
+
+    filtering/
+      - thu vien loc:
+          RAGAS
+          Faithfulness Threshold
+          LLM-judge
+          DeBERTa
+
     evaluation/
+
     helper.py
-  models/                      - checkpoint (ragas_filter/, answer_filter/)
+
+  models/
+    - checkpoint da train
+    - ragas_filter/
+    - answer_filter/
+
   results/
-    ragas_filter/              - ket qua phuong phap chinh
-    llm_filter/                - ket qua LLM-judge
-    deberta_nli/               - ket qua DeBERTa / NLI
+
+    ragas_filter/
+      - ket qua phuong phap chinh
+
+    faithfulness_threshold/
+      - ket qua baseline Faithfulness Threshold
+
+    llm_filter/
+      - ket qua baseline LLM-as-judge
+
+    deberta_nli/
+      - ket qua baseline DeBERTa / NLI
 
 ================================================================================
-  Xem them: HuongDanSuDung.txt  (cach chay chuong trinh)
+                         TONG QUAN PHUONG PHAP
+================================================================================
+
+  Phuong phap / muc dich              Notebook
+
+  RAGAS Feature Extraction             3.1
+          |
+          v
+  RAGAS Feature Filter                 3.2
+  (Phuong phap chinh)
+          |
+          +---------------------------+
+          |                           |
+          v                           v
+  Faithfulness Threshold               LLM-as-Judge
+  (Single-metric baseline)             (LLM baseline)
+  Notebook 3.3                         Notebook 4
+
+  DeBERTa / NLI
+  (NLI baseline)
+  Notebook 5 / script
+
+  Cac phuong phap deu huong toi cung bai toan:
+
+      context + answer
+             |
+             v
+       Accept / Reject
+
+  Khac nhau o co che danh gia:
+
+      Faithfulness Threshold
+          -> mot RAGAS metric
+
+      RAGAS Feature Filter
+          -> nhieu RAGAS metrics + ML classifier
+
+      LLM-as-Judge
+          -> LLM truc tiep danh gia answer
+
+      DeBERTa / NLI
+          -> NLI model danh gia quan he
+             context (premise) - answer (hypothesis)
+
+================================================================================
+  Xem them: HuongDanSuDung.txt
+  (cach chay tung phuong phap va pipeline)
 ================================================================================

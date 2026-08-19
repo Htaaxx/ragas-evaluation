@@ -13,8 +13,13 @@ Pipeline:
 
   retrieve -> generate -> filter(context, answer) -> accept / reject
 
-Phuong phap chinh: RAGAS-feature filter (notebook 3.1 -> 3.2).
-Baseline: LLM-as-judge (notebook 4), DeBERTa / NLI (notebook 5 / script).
+Phuong phap chinh:
+  RAGAS-feature filter (notebook 3.1 -> 3.2)
+
+Baseline:
+  Faithfulness Threshold (notebook 3.3)
+  LLM-as-judge (notebook 4)
+  DeBERTa / NLI (notebook 5 / script)
 
 --------------------------------------------------------------------------------
 1. KICH HOAT MOI TRUONG
@@ -29,24 +34,36 @@ Baseline: LLM-as-judge (notebook 4), DeBERTa / NLI (notebook 5 / script).
   cd <duong-dan-toi-thu-muc-ragas-evaluation>
 
 --------------------------------------------------------------------------------
-2. PHUONG PHAP CHINH - RAGAS FILTER
+2. PHUONG PHAP CHINH - RAGAS FEATURE FILTER
 --------------------------------------------------------------------------------
 
-  Muc tieu: trich dac trung RAGAS (khong dung gold answer luc suy luan),
-  roi huan luyen bo loc sklearn accept/reject.
+  Muc tieu:
+      Trich dac trung RAGAS tu context + answer (khong dung gold answer
+      luc suy luan), roi huan luyen bo loc sklearn de du doan
+      Accept / Reject.
 
   2.1. Trich dac trung (notebook 3.1)
 
-      Mo notebooks/3.1_ragas-feature-extraction.ipynb
+      Mo:
+          notebooks/3.1_ragas-feature-extraction.ipynb
+
       Restart kernel, chay lan luot cac cell.
 
       - Input : data/labeled_merged.csv
       - Can   : OPENAI_API_KEY trong .env
-      - Model : gpt-4o-mini + text-embedding-3-small (temperature=0)
+      - Model : gpt-4o-mini + text-embedding-3-small
+      - Temperature: 0
       - Metric dung (black-box):
-            faithfulness, answer_relevancy, context_relevancy
-        (khong dung answer_correctness / answer_similarity)
-      - Mac dinh chay N_TIMES=3 (3 lan trich cung cau hinh)
+            faithfulness
+            answer_relevancy
+            context_relevancy
+
+      - Khong dung:
+            answer_correctness
+            answer_similarity
+
+      - Mac dinh chay N_TIMES=3
+        (3 lan trich cung cau hinh de danh gia do on dinh).
 
       Output:
         results/ragas_filter/merged/merged_ragas_features_1.csv
@@ -54,34 +71,150 @@ Baseline: LLM-as-judge (notebook 4), DeBERTa / NLI (notebook 5 / script).
         results/ragas_filter/merged/merged_ragas_features_3.csv
         results/ragas_filter/merged/merged_ragas_checkpoints_*.csv
 
-      Luu y: buoc nay goi API OpenAI — ton thoi gian va chi phi.
-      Nen thu tren subset truoc khi chay toan bo (~9800 mau).
+      Luu y:
+        - Buoc nay goi API OpenAI, ton thoi gian va chi phi.
+        - Nen thu tren subset truoc khi chay toan bo (~9800 mau).
 
+--------------------------------------------------------------------------------
   2.2. Huan luyen bo loc (notebook 3.2)
+--------------------------------------------------------------------------------
 
-      Mo notebooks/3.2_filter-training.ipynb
+      Mo:
+          notebooks/3.2_filter-training.ipynb
+
       Restart kernel, chay lan luot cac cell.
 
-      - Input : labeled_merged.csv + file features tu buoc 2.1
-      - Mo hinh sklearn (LR, RF, GB, ExtraTrees, HistGB, tuy chon XGBoost)
-      - train_test_split(test_size=0.2, random_state=42) tren hang feature
+      - Input:
+            data/labeled_merged.csv
+            cac file RAGAS features tu buoc 2.1
 
-      Output:
+      - Features:
+            faithfulness
+            answer_relevancy
+            context_relevancy
+
+      - Mo hinh sklearn:
+            Logistic Regression
+            Random Forest
+            Gradient Boosting
+            Extra Trees
+            HistGradientBoosting
+            XGBoost (tuy chon)
+
+      - Split:
+            train_test_split(test_size=0.2, random_state=42)
+
+        Split duoc thuc hien tren hang feature.
+
+      - Output:
+            Accept / Reject prediction
+            classification metrics
+            trained models
+
+      Output files:
         models/ragas_filter/*.joblib
         results/ragas_filter/merged/average_results.csv
         results/ragas_filter/merged/summary_classification_report.csv
         results/ragas_filter/ragas_filter_merged_summary.csv
 
+      Day la phuong phap chinh cua de tai:
+        RAGAS metrics -> ML classifier -> Accept / Reject
+
 --------------------------------------------------------------------------------
-3. BASELINE LLM-AS-JUDGE
+3. BASELINE - FAITHFULNESS THRESHOLD
 --------------------------------------------------------------------------------
 
-  Mo notebooks/4_llm-judge-filter.ipynb
+  Muc tieu:
+      Xay dung baseline don gian bang cach chi su dung diem
+      Faithfulness cua RAGAS de quyet dinh Accept / Reject.
+
+      Baseline nay KHONG huan luyen classifier.
+
+      Y tuong:
+          Faithfulness >= threshold  -> Accept
+          Faithfulness <  threshold  -> Reject
+
+      Muc dich:
+        - Lam baseline single-metric.
+        - Kiem tra xem mot RAGAS metric duy nhat co the loc
+          cau tra loi hallucinated tot den dau.
+        - Lam moc so sanh truc tiep voi RAGAS-feature ML filter.
+
+  3.1. Chay baseline (notebook 3.3)
+
+      Mo:
+          notebooks/3.3_faithfulness-threshold-baseline.ipynb
+
+      Restart kernel, chay lan luot cac cell.
+
+      - Input:
+            data/labeled_merged.csv
+            RAGAS Faithfulness features tu buoc 2.1
+
+      - Chi su dung:
+            faithfulness
+
+      - Khong su dung:
+            answer_relevancy
+            context_relevancy
+            gold answer
+
+      Quy trinh:
+        1. Lay diem Faithfulness cua cac mau.
+        2. Chia validation/test theo protocol cua experiment.
+        3. Quet nhieu threshold tren tap validation.
+        4. Chon threshold theo tieu chi:
+               min FPR voi recall >= 0.70
+        5. Co dinh threshold da chon.
+        6. Danh gia tren tap test.
+        7. Bao cao cac metric:
+               accuracy
+               precision
+               recall
+               f1
+               roc_auc
+               acceptance_rate
+               FPR
+               confusion matrix
+
+      Output:
+        results/faithfulness_threshold/
+        results/faithfulness_threshold/threshold_results.csv
+        results/faithfulness_threshold/summary.csv
+
+      Luu y:
+        - Khong duoc chon threshold truc tiep tren test set.
+        - Threshold phai duoc chon tren validation roi moi danh gia
+          tren test.
+        - Baseline nay chi su dung mot feature Faithfulness.
+        - Cac metric Answer Relevancy va Context Relevancy khong duoc
+          dung trong qua trinh du doan.
+
+--------------------------------------------------------------------------------
+4. BASELINE - LLM-AS-JUDGE
+--------------------------------------------------------------------------------
+
+  Mo:
+      notebooks/4_llm-judge-filter.ipynb
+
   Restart kernel, chay lan luot cac cell.
 
-  - Input : data/labeled_merged_test.csv (tap test dong bang)
-  - Can   : OPENAI_API_KEY; model mac dinh gpt-4o-mini
-  - Chay  : LLMJudgeFilter, thuong 3 lan (predictions_run_1..3)
+  - Input:
+        data/labeled_merged_test.csv
+
+  - Can:
+        OPENAI_API_KEY
+
+  - Model mac dinh:
+        gpt-4o-mini
+
+  - Chay:
+        LLMJudgeFilter
+
+  - Thuong chay 3 lan:
+        predictions_run_1
+        predictions_run_2
+        predictions_run_3
 
   Output:
     results/llm_filter/classification/predictions_run_1.csv
@@ -89,22 +222,35 @@ Baseline: LLM-as-judge (notebook 4), DeBERTa / NLI (notebook 5 / script).
     results/llm_filter/classification/predictions_run_3.csv
     results/llm_filter/classification/llm_judge_summary.csv
 
+  Luu y:
+    LLM-as-judge su dung LLM truc tiep de danh gia answer.
+    Day la baseline khac voi RAGAS-feature filter.
+
 --------------------------------------------------------------------------------
-4. BASELINE DeBERTa / NLI
+5. BASELINE DeBERTa / NLI
 --------------------------------------------------------------------------------
 
-  Khong bat buoc OpenAI. Can GPU de train nhanh (CPU van duoc).
+  Khong bat buoc OpenAI.
+  Can GPU de train nhanh (CPU van duoc).
 
-  4.1. Chay bang script (khuyen nghi)
+  5.1. Chay bang script (khuyen nghi)
 
-      python scripts/run_deberta_nli_baseline.py ^
-        --config configs/experiments/filter_training.yaml
+      Windows:
+          python scripts/run_deberta_nli_baseline.py ^
+            --config configs/experiments/filter_training.yaml
 
-      (Linux/macOS dung \ de xuong dong; PowerShell dung ` hoac viet 1 dong.)
+      Linux/macOS:
+          python scripts/run_deberta_nli_baseline.py \
+            --config configs/experiments/filter_training.yaml
 
-  4.2. Chay bang notebook
+      PowerShell:
+          dung dau ` hoac viet thanh 1 dong.
 
-      Mo notebooks/5_deberta_nli_baseline.ipynb
+  5.2. Chay bang notebook
+
+      Mo:
+          notebooks/5_deberta_nli_baseline.ipynb
+
       Restart kernel -> Setup -> (tuy chon) gates -> Train
 
   Cau hinh:
@@ -112,11 +258,15 @@ Baseline: LLM-as-judge (notebook 4), DeBERTa / NLI (notebook 5 / script).
     configs/filtering/deberta_filter.yaml
 
   Mac dinh:
-    - Train/val tu data/labeled_merged.csv (loai mau nam trong test)
-    - Danh gia tren data/labeled_merged_test.csv (reuse_frozen_test: true)
-    - n_runs: 1, seed: 42
-    - Nguong tren val: min-FPR @ recall >= 0.70
-    - Giu fp16: false trong deberta_filter.yaml
+    - Train/val tu data/labeled_merged.csv
+      (loai mau nam trong test)
+    - Danh gia tren data/labeled_merged_test.csv
+      (reuse_frozen_test: true)
+    - n_runs: 1
+    - seed: 42
+    - Nguong tren validation:
+          min-FPR @ recall >= 0.70
+    - fp16: false trong deberta_filter.yaml
 
   Output:
     models/answer_filter/run_1/
@@ -132,52 +282,120 @@ Baseline: LLM-as-judge (notebook 4), DeBERTa / NLI (notebook 5 / script).
         --skip-train --skip-overfit-gate
 
 --------------------------------------------------------------------------------
-5. DU LIEU VA SPLIT
+6. DU LIEU VA SPLIT
 --------------------------------------------------------------------------------
 
   data/labeled_merged.csv
-      ~9800 mau; cot: id, question, context, answer, label, dataset
-      Nguon: ASQA + MS MARCO + WikiEval
-      Mau ao giac dung hau to _hallu (vi du asqa_0 / asqa_0_hallu)
+
+      ~9800 mau
+
+      Cot:
+        id
+        question
+        context
+        answer
+        label
+        dataset
+
+      Nguon:
+        ASQA
+        MS MARCO
+        WikiEval
+
+      Mau hallucination duoc tao bang cach them hau to _hallu
+      vao base question ID.
+
+      Vi du:
+        asqa_0
+        asqa_0_hallu
 
   data/labeled_merged_test.csv
-      Tap holdout dong bang (base-ID split, seed=42, test_size=0.2)
-      Dung cho LLM-judge va DeBERTa / NLI
 
-  Split DeBERTa: theo base question ID de cap (correct/_hallu) khong
-  bi lo qua train/val/test. Cau hinh: configs/experiments/filter_training.yaml
+      Tap holdout dong bang.
 
-  RAGAS notebook 3.2 dung train_test_split tren hang feature
-  (khac protocol freeze test cua DeBERTa).
+      - Base-ID split
+      - seed=42
+      - test_size=0.2
+      - Dung cho:
+            LLM-as-judge
+            DeBERTa / NLI
+
+  Split DeBERTa:
+
+      Thuc hien theo base question ID de cap correct/_hallu
+      khong bi lo qua train/val/test.
+
+      Cau hinh:
+        configs/experiments/filter_training.yaml
+
+  RAGAS feature filter:
+
+      Notebook 3.2 dung train_test_split tren hang feature.
+
+      Protocol nay khac voi protocol freeze test cua DeBERTa.
+
+  Faithfulness Threshold:
+
+      Threshold phai duoc chon tren validation.
+      Sau khi threshold duoc co dinh, chi danh gia tren test.
 
 --------------------------------------------------------------------------------
-6. TINH METRIC / BAO CAO
+7. TINH METRIC / BAO CAO
 --------------------------------------------------------------------------------
 
   Moi bo loc nen bao cao:
-    accuracy, precision, recall, f1, roc_auc,
-    acceptance_rate, confusion matrix / FPR
 
-  Bang ket qua (schema chung):
-    dataset,num_samples,accepted,acceptance_rate,
-    accuracy,precision,recall,f1,roc_auc
+    accuracy
+    precision
+    recall
+    f1
+    roc_auc
+    acceptance_rate
+    confusion matrix
+    FPR
 
-  North-star: giam FPR (chap nhan hallucination) voi dieu kien
-  recall >= 0.70 tren hung cau tra loi dung.
+  Bang ket qua co schema chung:
 
-  DeBERTa: KHONG dung argmax tai nguong 0.5 lam quyet dinh cuoi;
-  luon dung nguong chon tren validation.
+    dataset,
+    num_samples,
+    accepted,
+    acceptance_rate,
+    accuracy,
+    precision,
+    recall,
+    f1,
+    roc_auc
+
+  North-star metric:
+
+      Giam FPR (chap nhan hallucination)
+      voi dieu kien recall >= 0.70 tren cac cau tra loi dung.
+
+  Dac biet:
+
+    Faithfulness Threshold:
+      - Chon threshold tren validation.
+      - Khong toi uu threshold tren test.
+
+    DeBERTa:
+      - KHONG dung argmax tai nguong 0.5 lam quyet dinh cuoi.
+      - Luon dung threshold duoc chon tren validation.
+
+  Khi so sanh cac phuong phap, can giu cung test set
+  va cung protocol danh gia neu co the.
 
 --------------------------------------------------------------------------------
-7. CHAY KIEM THU
+8. CHAY KIEM THU
 --------------------------------------------------------------------------------
 
-  (Kich hoat venv truoc)
+  Kich hoat venv truoc.
 
-  python -m pytest tests/test_data_split.py tests/test_imports.py tests/test_filter_metrics.py -v
+  Chay:
+
+      python -m pytest tests/test_data_split.py tests/test_imports.py tests/test_filter_metrics.py -v
 
 --------------------------------------------------------------------------------
-8. SU DUNG GOI PYTHON TRONG CODE KHAC
+9. SU DUNG GOI PYTHON TRONG CODE KHAC
 --------------------------------------------------------------------------------
 
   Tu thu muc goc du an (PYTHONPATH chua thu muc goc, hoac notebook
@@ -192,19 +410,59 @@ Baseline: LLM-as-judge (notebook 4), DeBERTa / NLI (notebook 5 / script).
   Chi tiet tham so xem docstring trong tung file src/filtering/.
 
 --------------------------------------------------------------------------------
-9. LUU Y KHI CHAY
+10. LUU Y KHI CHAY
 --------------------------------------------------------------------------------
 
-  - RAGAS (3.1) va LLM-judge can OPENAI_API_KEY hop le; DeBERTa/NLI khong.
-  - N_TIMES=3 o notebook 3.1 nhan doi chi phi API — thu subset truoc.
-  - Tren Kaggle: uu tien Notebook Secrets thay cho file .env;
-    dat repo root theo huong dan trong notebook Setup.
-  - DeBERTa: giu fp16: false; neu gap HuggingFace 401, dang xuat token
-    het han (hf auth logout) roi chay lai.
-  - Dong P=0.5 R=1.0 trong bang DeBERTa thuong la baseline "no filter",
-    khong phai model bi sap.
-  - Khong commit .env, venv/, hay site-packages.
+  - RAGAS (3.1) va LLM-judge can OPENAI_API_KEY hop le.
+  - Faithfulness Threshold can file RAGAS features da trich xuat,
+    khong can goi API them neu features da co.
+  - DeBERTa/NLI khong can OPENAI_API_KEY.
+  - N_TIMES=3 o notebook 3.1 nhan doi chi phi API.
+    Nen thu subset truoc khi chay toan bo.
+  - Tren Kaggle:
+      uu tien Notebook Secrets thay cho file .env;
+      dat repo root theo huong dan trong notebook Setup.
+  - DeBERTa:
+      giu fp16: false.
+  - Neu gap HuggingFace 401:
+      dang xuat token het han:
+          hf auth logout
+      roi chay lai.
+  - Dong P=0.5, R=1.0 trong bang DeBERTa thuong la baseline
+    "no filter", khong phai model bi sap.
+  - Khong commit:
+      .env
+      venv/
+      site-packages/
 
 ================================================================================
-  Xem them: HuongDanCaiDat.txt  (cong cu, moi truong, thu vien)
+                         TONG QUAN CAC PHUONG PHAP
+================================================================================
+
+  Method                         Notebook / Script
+  ------------------------------------------------------------------------------
+
+  RAGAS Feature Extraction       3.1_ragas-feature-extraction.ipynb
+          |
+          v
+  RAGAS Feature Filter           3.2_filter-training.ipynb
+  (Proposed Method)
+
+  Faithfulness Threshold         3.3_faithfulness-threshold-baseline.ipynb
+  (Single-metric Baseline)
+
+  LLM-as-Judge                   4_llm-judge-filter.ipynb
+  (LLM Baseline)
+
+  DeBERTa / NLI                  5_deberta_nli_baseline.ipynb
+                                 or run_deberta_nli_baseline.py
+  (NLI Baseline)
+
+================================================================================
+
+Xem them:
+    HuongDanCaiDat.txt
+
+File nay huong dan cai dat cong cu, moi truong va thu vien can thiet
+de chay project.
 ================================================================================
