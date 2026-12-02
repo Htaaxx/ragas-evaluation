@@ -14,3 +14,22 @@ model_output: models/answer_filter
 results_dir: results/deberta_nli
 min_recall_for_threshold: 0.70
 n_runs: 1
+
+# Single-feature vs three-feature RAGAS ablation (no RAGAS calls; reads 3.1 output)
+single_feature_ablation:
+  features_dir: results/ragas_filter/merged
+  filename_template: merged_ragas_features_{run}.csv
+  feature_cols:
+    - faithfulness
+    - answer_relevancy
+    - context_relevancy
+  label_col: label
+  n_runs: 3
+  test_size: 0.2
+  seed: 42
+  model: gradient_boosting
+  classifier_threshold: 0.5
+  match_reference_feature: faithfulness
+  recall_at_fpr: 0.01
+  partial_auc_max_fpr: 0.05
+  output_dir: results/ragas_filter/ablation

@@ -161,6 +161,45 @@ results/ragas_filter/ragas_filter_merged_summary.csv
 
 Library entry points: `src/filtering/ragas_filter_trainer.py`, `ragas_filter.py`.
 
+### 3.3 Single-feature ablation
+
+Answers the question "why three RAGAS signals instead of one?". Each feature is
+given its optimal ROC threshold (Youden's J, fitted on train) and compared with
+the three-feature classifier on the same test split. Reads the 3.1 feature
+files; makes no API calls.
+
+Because a false-positive rate is only meaningful relative to an operating
+point, the classifier is reported three times: at the default 0.5 cutoff, at
+the cutoff matching `faithfulness`'s train false-positive rate
+(`@fpr_matched`), and at the cutoff matching its train recall
+(`@recall_matched`). All cutoffs are selected on train only.
+
+Two columns describe the low-false-positive band the filter deploys in:
+`recall_at_fpr` is the best recall reachable within a 1% false-positive
+budget, and `partial_auc` is the McClish-standardized partial AUC over
+FPR <= 0.05. That standardization maps chance to 0.5 and compresses anything
+worse into a thin band just beneath it, so `partial_auc` cannot show how far
+below chance an arm sits — the full-range `roc_auc` column stays the honest
+headline for that, and it is where `answer_relevancy` and `context_relevancy`
+reveal themselves as uninformative on their own.
+
+The `*_std` columns span three RAGAS scoring runs over the *same* rows and
+split, so they measure scoring jitter, not sampling uncertainty.
+
+```bash
+python scripts/run_single_feature_ablation.py
+```
+
+**Outputs:**
+
+```text
+results/ragas_filter/ablation/single_feature_per_run.csv
+results/ragas_filter/ablation/single_feature_summary.csv
+results/ragas_filter/ablation/single_feature_thresholds.json
+```
+
+Library entry point: `src/filtering/single_feature_ablation.py`.
+
 ---
 
 ## Baseline: LLM-as-judge (notebook 4)
